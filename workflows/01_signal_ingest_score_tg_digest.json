@@ -1,0 +1,387 @@
+{
+    "name":  "GTM Job Engine - 01 Signal Ingest, Evidence Audit \u0026 TG Digest",
+    "nodes":  [
+                  {
+                      "parameters":  {
+                                         "rule":  {
+                                                      "interval":  [
+                                                                       {
+                                                                           "field":  "hours",
+                                                                           "hoursInterval":  6
+                                                                       }
+                                                                   ]
+                                                  }
+                                     },
+                      "id":  "sched-01",
+                      "name":  "Schedule Every 6h",
+                      "type":  "n8n-nodes-base.scheduleTrigger",
+                      "typeVersion":  1.2,
+                      "position":  [
+                                       220,
+                                       300
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "url":  "https://remoteok.com/remote-growth-jobs.rss"
+                                     },
+                      "id":  "rss-remoteok",
+                      "name":  "RSS RemoteOK Growth",
+                      "type":  "n8n-nodes-base.rssFeedRead",
+                      "typeVersion":  1.1,
+                      "position":  [
+                                       440,
+                                       200
+                                   ],
+                      "continueOnFail":  true
+                  },
+                  {
+                      "parameters":  {
+                                         "url":  "https://weworkremotely.com/categories/remote-sales-and-marketing-jobs.rss"
+                                     },
+                      "id":  "rss-wwr",
+                      "name":  "RSS WWR Sales \u0026 Marketing",
+                      "type":  "n8n-nodes-base.rssFeedRead",
+                      "typeVersion":  1.1,
+                      "position":  [
+                                       440,
+                                       400
+                                   ],
+                      "continueOnFail":  true
+                  },
+                  {
+                      "parameters":  {
+                                         "jsCode":  "const keywords = [\n  \u0027gtm\u0027, \u0027growth engineer\u0027, \u0027revops\u0027, \u0027revenue operations\u0027,\n  \u0027n8n\u0027, \u0027clay\u0027, \u0027outbound\u0027, \u0027automation\u0027, \u0027ai growth\u0027, \u0027demand gen\u0027,\n  \u0027docker\u0027, \u0027fastapi\u0027, \u0027ai agent\u0027, \u0027paid ads\u0027, \u0027self-hosted\u0027\n];\n\nconst seen = new Set();\nconst staticData = $getWorkflowStaticData(\u0027global\u0027);\nconst knownUrls = new Set(staticData.seenUrls || []);\nconst out = [];\n\nfor (const item of $input.all()) {\n  const d = item.json || {};\n  const title = String(d.title || \u0027\u0027);\n  const content = String(d.contentSnippet || d.content || d.description || \u0027\u0027);\n  const link = String(d.link || \u0027\u0027).trim();\n  if (!link || seen.has(link) || knownUrls.has(link)) continue;\n\n  const haystack = ${title} .toLowerCase();\n  const matched = keywords.filter(kw =\u003e haystack.includes(kw));\n  if (matched.length === 0) continue;\n\n  seen.add(link);\n  knownUrls.add(link);\n\n  const urlMatches = content.match(/https?:\\/\\/[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}(?:\\/[^\\s\"\u0027\u003c\u003e]*)?/g) || [];\n  const companyWebsite = urlMatches.find(u =\u003e !/remoteok|weworkremotely|community\\.n8n\\.io|linkedin\\.com|twitter\\.com|x\\.com|greenhouse|lever\\.co/i.test(u)) || \u0027\u0027;\n\n  let source = \u0027rss_remoteok\u0027;\n  if (link.includes(\u0027weworkremotely\u0027)) source = \u0027rss_wwr\u0027;\n  else if (link.includes(\u0027community.n8n.io\u0027)) source = \u0027rss_n8n_jobs\u0027;\n\n  out.push({\n    json: {\n      signal_source: source,\n      signal_url: link,\n      title,\n      company_name: String(d.creator || d.author || title.split(\u0027 at \u0027).pop() || \u0027Unknown\u0027).trim(),\n      company_website: companyWebsite,\n      signal_summary: content.replace(/\u003c[^\u003e]+\u003e/g, \u0027 \u0027).replace(/\\s+/g, \u0027 \u0027).trim().slice(0, 700),\n      matched_keywords: matched,\n      pub_date: d.pubDate || d.isoDate || \u0027\u0027\n    }\n  });\n}\n\nstaticData.seenUrls = Array.from(knownUrls).slice(-500);\nreturn out.slice(0, 10);"
+                                     },
+                      "id":  "code-filter",
+                      "name":  "Filter \u0026 Deduplicate Signals",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       700,
+                                       300
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "method":  "GET",
+                                         "url":  "={{ $json.company_website || $json.signal_url }}",
+                                         "options":  {
+                                                         "redirect":  {
+                                                                          "redirect":  {
+                                                                                           "followRedirects":  true,
+                                                                                           "maxRedirects":  5
+                                                                                       }
+                                                                      },
+                                                         "timeout":  12000,
+                                                         "response":  {
+                                                                          "response":  {
+                                                                                           "responseFormat":  "text"
+                                                                                       }
+                                                                      }
+                                                     }
+                                     },
+                      "id":  "http-fetch-site",
+                      "name":  "Fetch Company Website",
+                      "type":  "n8n-nodes-base.httpRequest",
+                      "typeVersion":  4.2,
+                      "position":  [
+                                       940,
+                                       300
+                                   ],
+                      "continueOnFail":  true
+                  },
+                  {
+                      "parameters":  {
+                                         "jsCode":  "const prev = $(\u0027Filter \u0026 Deduplicate Signals\u0027).item.json;\nconst html = typeof $json.data === \u0027string\u0027 ? $json.data : (typeof $json.body === \u0027string\u0027 ? $json.body : \u0027\u0027);\nconst fetchError = $json.error ? String($json.error.message || $json.error) : \u0027\u0027;\n\nconst lower = html.toLowerCase();\nconst titleMatch = html.match(/\u003ctitle[^\u003e]*\u003e([\\s\\S]*?)\u003c\\/title\u003e/i);\nconst metaMatch = html.match(/\u003cmeta[^\u003e]+name=[\"\u0027]description[\"\u0027][^\u003e]+content=[\"\u0027]([^\"\u0027]+)[\"\u0027]/i);\n\nconst detectTools = (patterns) =\u003e patterns.filter(([name, re]) =\u003e re.test(lower)).map(([name]) =\u003e name);\n\nconst bookingTools = detectTools([\n  [\u0027Calendly\u0027, /calendly\\.com/],\n  [\u0027Cal.com\u0027, /cal\\.com/],\n  [\u0027HubSpot Meetings\u0027, /meetings\\.hubspot\\.com/],\n  [\u0027ChiliPiper\u0027, /chilipiper\\.com/]\n]);\n\nconst chatWidgets = detectTools([\n  [\u0027Intercom\u0027, /intercom\\.io|widget\\.intercom/],\n  [\u0027Crisp\u0027, /crisp\\.chat/],\n  [\u0027Drift\u0027, /drift\\.com|js\\.driftt/],\n  [\u0027HubSpot Chat\u0027, /js\\.hs-scripts\\.com|hubspot/],\n  [\u0027Zendesk\u0027, /zdassets\\.com|zendesk/]\n]);\n\nconst analyticsPixels = detectTools([\n  [\u0027GA4 / GTM\u0027, /googletagmanager\\.com|gtag\\(/],\n  [\u0027PostHog\u0027, /posthog\\.com|app\\.posthog/],\n  [\u0027Segment\u0027, /cdn\\.segment\\.com/],\n  [\u0027Meta Pixel\u0027, /connect\\.facebook\\.net|fbq\\(/],\n  [\u0027LinkedIn Insight\u0027, /snap\\.licdn\\.com/],\n  [\u0027Clearbit / HubSpot\u0027, /clearbit\\.com|hs-analytics/]\n]);\n\nconst evidence = {\n  site_fetched: html.length \u003e 200 \u0026\u0026 !fetchError,\n  fetch_error: fetchError || null,\n  page_title: titleMatch ? titleMatch[1].replace(/\\s+/g, \u0027 \u0027).trim().slice(0, 140) : null,\n  meta_description: metaMatch ? metaMatch[1].trim().slice(0, 220) : null,\n  has_form: /\u003cform\\b/i.test(html),\n  has_pricing_link: /pricing|plans|tariffs/i.test(lower),\n  booking_tools: bookingTools,\n  chat_widgets: chatWidgets,\n  analytics_pixels: analyticsPixels\n};\n\nreturn [{\n  json: {\n    ...prev,\n    verified_evidence: evidence\n  }\n}];"
+                                     },
+                      "id":  "code-evidence",
+                      "name":  "Extract Verified Funnel Signals",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       1180,
+                                       300
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "method":  "POST",
+                                         "url":  "={{ ($env.LLM_BASE_URL || \u0027https://api.openai.com/v1\u0027) + \u0027/chat/completions\u0027 }}",
+                                         "sendHeaders":  true,
+                                         "headerParameters":  {
+                                                                  "parameters":  [
+                                                                                     {
+                                                                                         "name":  "Authorization",
+                                                                                         "value":  "={{ \u0027Bearer \u0027 + $env.LLM_API_KEY }}"
+                                                                                     },
+                                                                                     {
+                                                                                         "name":  "Content-Type",
+                                                                                         "value":  "application/json"
+                                                                                     }
+                                                                                 ]
+                                                              },
+                                         "sendBody":  true,
+                                         "specifyBody":  "json",
+                                         "jsonBody":  "={{ JSON.stringify({\n  model: $env.LLM_MODEL || \u0027gpt-4o-mini\u0027,\n  temperature: 0.2,\n  response_format: { type: \u0027json_object\u0027 },\n  messages: [\n    {\n      role: \u0027system\u0027,\n      content: \"You are a GTM Engineer job-search copilot. CANDIDATE PROFILE: \" + ($env.CANDIDATE_PROFILE || \"Full-cycle GTM Engineer \u0026 AI Automation Architect: self-hosted n8n, Python/FastAPI, PostgreSQL, LLM APIs\") + \". STRICT EVIDENCE-ONLY RULE: only cite funnel observations explicitly present in verified_evidence (if site_fetched is false or a field is empty, never claim it is missing or broken). Return valid JSON with keys: icp_score (0-100 integer), fit_reason (string), hypotheses (array of 2-3 short strings), pitch_dm (4-5 lines, human, zero buzzwords), pitch_email (short email).\"\n    },\n    {\n      role: \u0027user\u0027,\n      content: JSON.stringify({\n        company_name: $json.company_name,\n        signal_title: $json.title,\n        signal_url: $json.signal_url,\n        signal_summary: $json.signal_summary,\n        verified_evidence: $json.verified_evidence\n      })\n    }\n  ]\n}) }}",
+                                         "options":  {
+                                                         "timeout":  30000
+                                                     }
+                                     },
+                      "id":  "http-llm",
+                      "name":  "LLM Score \u0026 Mini-Audit",
+                      "type":  "n8n-nodes-base.httpRequest",
+                      "typeVersion":  4.2,
+                      "position":  [
+                                       1420,
+                                       300
+                                   ],
+                      "continueOnFail":  true
+                  },
+                  {
+                      "parameters":  {
+                                         "jsCode":  "const base = $(\u0027Extract Verified Funnel Signals\u0027).item.json;\nconst rawContent = $json.choices?.[0]?.message?.content || \u0027{}\u0027;\nlet parsed = {};\ntry {\n  parsed = JSON.parse(rawContent);\n} catch (e) {\n  parsed = { icp_score: 0, fit_reason: \u0027LLM JSON parse error\u0027, hypotheses: [], pitch_dm: \u0027\u0027, pitch_email: \u0027\u0027 };\n}\n\nconst score = Number(parsed.icp_score || 0);\nconst ev = base.verified_evidence || {};\nconst evidenceSummary = ev.site_fetched\n  ? `Title: ${ev.page_title || \u0027-\u0027} | Form: ${ev.has_form} | Booking: ${(ev.booking_tools || []).join(\u0027, \u0027) || \u0027none detected\u0027} | Chat: ${(ev.chat_widgets || []).join(\u0027, \u0027) || \u0027none detected\u0027} | Pixels: ${(ev.analytics_pixels || []).join(\u0027, \u0027) || \u0027none detected\u0027}`\n  : `Site not fetched (${ev.fetch_error || \u0027no direct URL\u0027})`;\n\nconst cardText = [\n  `🎯 *${base.company_name}* — Score: *${score}/100*`,\n  `📌 Signal: ${base.title}`,\n  `🔗 ${base.signal_url}`,\n  ``,\n  `🔍 *Verified facts:* ${evidenceSummary}`,\n  `💡 *Fit:* ${parsed.fit_reason || \u0027\u0027}`,\n  ``,\n  `✉️ *Ready DM (copy \u0026 send manually):*`,\n  \u0027```\u0027,\n  parsed.pitch_dm || \u0027\u0027,\n  \u0027```\u0027\n].join(\u0027\\n\u0027);\n\nreturn [{\n  json: {\n    ...base,\n    icp_score: score,\n    fit_reason: parsed.fit_reason || \u0027\u0027,\n    hypotheses: parsed.hypotheses || [],\n    pitch_dm: parsed.pitch_dm || \u0027\u0027,\n    pitch_email: parsed.pitch_email || \u0027\u0027,\n    tg_card_text: cardText\n  }\n}];"
+                                     },
+                      "id":  "code-format-card",
+                      "name":  "Format TG Card",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       1660,
+                                       300
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "conditions":  {
+                                                            "options":  {
+                                                                            "caseSensitive":  true,
+                                                                            "leftValue":  "",
+                                                                            "typeValidation":  "strict"
+                                                                        },
+                                                            "conditions":  [
+                                                                               {
+                                                                                   "id":  "cond-score",
+                                                                                   "leftValue":  "={{ $json.icp_score }}",
+                                                                                   "rightValue":  70,
+                                                                                   "operator":  {
+                                                                                                    "type":  "number",
+                                                                                                    "operation":  "gte"
+                                                                                                }
+                                                                               }
+                                                                           ],
+                                                            "combinator":  "and"
+                                                        }
+                                     },
+                      "id":  "if-score",
+                      "name":  "Score \u003e= 70",
+                      "type":  "n8n-nodes-base.if",
+                      "typeVersion":  2,
+                      "position":  [
+                                       1880,
+                                       300
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "chatId":  "={{ $env.TELEGRAM_CHAT_ID }}",
+                                         "text":  "={{ $json.tg_card_text }}",
+                                         "replyMarkup":  "inlineKeyboard",
+                                         "inlineKeyboard":  {
+                                                                "rows":  [
+                                                                             {
+                                                                                 "row":  {
+                                                                                             "buttons":  [
+                                                                                                             {
+                                                                                                                 "text":  "✅ Approve \u0026 Copy",
+                                                                                                                 "additionalFields":  {
+                                                                                                                                          "callback_data":  "={{ \u0027approve:\u0027 + encodeURIComponent($json.company_name).slice(0, 40) }}"
+                                                                                                                                      }
+                                                                                                             },
+                                                                                                             {
+                                                                                                                 "text":  "🔄 Rewrite",
+                                                                                                                 "additionalFields":  {
+                                                                                                                                          "callback_data":  "={{ \u0027rewrite:\u0027 + encodeURIComponent($json.company_name).slice(0, 40) }}"
+                                                                                                                                      }
+                                                                                                             }
+                                                                                                         ]
+                                                                                         }
+                                                                             },
+                                                                             {
+                                                                                 "row":  {
+                                                                                             "buttons":  [
+                                                                                                             {
+                                                                                                                 "text":  "❌ Skip: Not Remote",
+                                                                                                                 "additionalFields":  {
+                                                                                                                                          "callback_data":  "={{ \u0027skip:not_remote:\u0027 + encodeURIComponent($json.company_name).slice(0, 30) }}"
+                                                                                                                                      }
+                                                                                                             },
+                                                                                                             {
+                                                                                                                 "text":  "❌ Skip: Low Fit",
+                                                                                                                 "additionalFields":  {
+                                                                                                                                          "callback_data":  "={{ \u0027skip:low_fit:\u0027 + encodeURIComponent($json.company_name).slice(0, 30) }}"
+                                                                                                                                      }
+                                                                                                             }
+                                                                                                         ]
+                                                                                         }
+                                                                             }
+                                                                         ]
+                                                            },
+                                         "additionalFields":  {
+                                                                  "parse_mode":  "Markdown",
+                                                                  "disable_web_page_preview":  true
+                                                              }
+                                     },
+                      "id":  "tg-send-digest",
+                      "name":  "Send HITL Digest Card",
+                      "type":  "n8n-nodes-base.telegram",
+                      "typeVersion":  1.2,
+                      "position":  [
+                                       2120,
+                                       260
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "url":  "https://community.n8n.io/c/jobs.rss"
+                                     },
+                      "id":  "rss-n8n-jobs",
+                      "name":  "RSS n8n Community Jobs",
+                      "type":  "n8n-nodes-base.rssFeedRead",
+                      "typeVersion":  1.1,
+                      "position":  [
+                                       440,
+                                       580
+                                   ],
+                      "continueOnFail":  true
+                  }
+              ],
+    "connections":  {
+                        "Schedule Every 6h":  {
+                                                  "main":  [
+                                                               [
+                                                                   {
+                                                                       "node":  "RSS RemoteOK Growth",
+                                                                       "type":  "main",
+                                                                       "index":  0
+                                                                   },
+                                                                   {
+                                                                       "node":  "RSS WWR Sales \u0026 Marketing",
+                                                                       "type":  "main",
+                                                                       "index":  0
+                                                                   },
+                                                                   {
+                                                                       "node":  "RSS n8n Community Jobs",
+                                                                       "type":  "main",
+                                                                       "index":  0
+                                                                   }
+                                                               ]
+                                                           ]
+                                              },
+                        "RSS RemoteOK Growth":  {
+                                                    "main":  [
+                                                                 [
+                                                                     {
+                                                                         "node":  "Filter \u0026 Deduplicate Signals",
+                                                                         "type":  "main",
+                                                                         "index":  0
+                                                                     }
+                                                                 ]
+                                                             ]
+                                                },
+                        "RSS WWR Sales \u0026 Marketing":  {
+                                                               "main":  [
+                                                                            [
+                                                                                {
+                                                                                    "node":  "Filter \u0026 Deduplicate Signals",
+                                                                                    "type":  "main",
+                                                                                    "index":  0
+                                                                                }
+                                                                            ]
+                                                                        ]
+                                                           },
+                        "Filter \u0026 Deduplicate Signals":  {
+                                                                  "main":  [
+                                                                               [
+                                                                                   {
+                                                                                       "node":  "Fetch Company Website",
+                                                                                       "type":  "main",
+                                                                                       "index":  0
+                                                                                   }
+                                                                               ]
+                                                                           ]
+                                                              },
+                        "Fetch Company Website":  {
+                                                      "main":  [
+                                                                   [
+                                                                       {
+                                                                           "node":  "Extract Verified Funnel Signals",
+                                                                           "type":  "main",
+                                                                           "index":  0
+                                                                       }
+                                                                   ]
+                                                               ]
+                                                  },
+                        "Extract Verified Funnel Signals":  {
+                                                                "main":  [
+                                                                             [
+                                                                                 {
+                                                                                     "node":  "LLM Score \u0026 Mini-Audit",
+                                                                                     "type":  "main",
+                                                                                     "index":  0
+                                                                                 }
+                                                                             ]
+                                                                         ]
+                                                            },
+                        "LLM Score \u0026 Mini-Audit":  {
+                                                            "main":  [
+                                                                         [
+                                                                             {
+                                                                                 "node":  "Format TG Card",
+                                                                                 "type":  "main",
+                                                                                 "index":  0
+                                                                             }
+                                                                         ]
+                                                                     ]
+                                                        },
+                        "Format TG Card":  {
+                                               "main":  [
+                                                            [
+                                                                {
+                                                                    "node":  "Score \u003e= 70",
+                                                                    "type":  "main",
+                                                                    "index":  0
+                                                                }
+                                                            ]
+                                                        ]
+                                           },
+                        "Score \u003e= 70":  {
+                                                 "main":  [
+                                                              [
+                                                                  {
+                                                                      "node":  "Send HITL Digest Card",
+                                                                      "type":  "main",
+                                                                      "index":  0
+                                                                  }
+                                                              ],
+                                                              [
+
+                                                              ]
+                                                          ]
+                                             },
+                        "RSS n8n Community Jobs":  {
+                                                       "main":  [
+                                                                    [
+                                                                        {
+                                                                            "node":  "Filter \u0026 Deduplicate Signals",
+                                                                            "type":  "main",
+                                                                            "index":  0
+                                                                        }
+                                                                    ]
+                                                                ]
+                                                   }
+                    },
+    "settings":  {
+                     "executionOrder":  "v1"
+                 }
+}

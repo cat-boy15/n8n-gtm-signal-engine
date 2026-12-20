@@ -1,0 +1,279 @@
+{
+    "name":  "GTM Job Engine - 02 TG Manual Drop \u0026 Feedback",
+    "nodes":  [
+                  {
+                      "parameters":  {
+                                         "updates":  [
+                                                         "message",
+                                                         "callback_query"
+                                                     ]
+                                     },
+                      "id":  "tg-trigger",
+                      "name":  "Telegram Trigger",
+                      "type":  "n8n-nodes-base.telegramTrigger",
+                      "typeVersion":  1.1,
+                      "position":  [
+                                       220,
+                                       300
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "conditions":  {
+                                                            "options":  {
+                                                                            "caseSensitive":  true,
+                                                                            "leftValue":  "",
+                                                                            "typeValidation":  "strict"
+                                                                        },
+                                                            "conditions":  [
+                                                                               {
+                                                                                   "id":  "is-callback",
+                                                                                   "leftValue":  "={{ Boolean($json.callback_query) }}",
+                                                                                   "rightValue":  true,
+                                                                                   "operator":  {
+                                                                                                    "type":  "boolean",
+                                                                                                    "operation":  "true"
+                                                                                                }
+                                                                               }
+                                                                           ],
+                                                            "combinator":  "and"
+                                                        }
+                                     },
+                      "id":  "if-callback",
+                      "name":  "Is Callback Query?",
+                      "type":  "n8n-nodes-base.if",
+                      "typeVersion":  2,
+                      "position":  [
+                                       440,
+                                       300
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "jsCode":  "const cb = $json.callback_query || {};\nconst raw = String(cb.data || \u0027\u0027);\nconst parts = raw.split(\u0027:\u0027);\nconst action = parts[0] || \u0027unknown\u0027;\nconst reason = action === \u0027skip\u0027 ? (parts[1] || \u0027other\u0027) : \u0027\u0027;\nconst company = decodeURIComponent(action === \u0027skip\u0027 ? (parts.slice(2).join(\u0027:\u0027) || \u0027\u0027) : (parts.slice(1).join(\u0027:\u0027) || \u0027\u0027));\n\nreturn [{\n  json: {\n    callback_query_id: cb.id,\n    chat_id: cb.message?.chat?.id,\n    action,\n    reason,\n    company,\n    ack_text: action === \u0027approve\u0027 ? `✅ ${company}: помечено Approved (отправь вручную)` : `📝 ${company}: записан статус ${action}${reason ? \u0027 (\u0027 + reason + \u0027)\u0027 : \u0027\u0027}`\n  }\n}];"
+                                     },
+                      "id":  "code-parse-cb",
+                      "name":  "Parse Callback Action",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       700,
+                                       180
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "resource":  "callback",
+                                         "operation":  "answerQuery",
+                                         "queryId":  "={{ $json.callback_query_id }}",
+                                         "additionalFields":  {
+                                                                  "text":  "={{ $json.ack_text }}"
+                                                              }
+                                     },
+                      "id":  "tg-answer-cb",
+                      "name":  "Answer Callback Query",
+                      "type":  "n8n-nodes-base.telegram",
+                      "typeVersion":  1.2,
+                      "position":  [
+                                       940,
+                                       180
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "jsCode":  "const msg = $json.message || {};\nconst text = String(msg.text || msg.caption || \u0027\u0027).trim();\nconst urls = text.match(/https?:\\/\\/[^\\s]+/g) || [];\nconst targetUrl = urls.find(u =\u003e !/t\\.me\\//i.test(u)) || urls[0] || \u0027\u0027;\n\nreturn [{\n  json: {\n    chat_id: msg.chat?.id,\n    raw_text: text,\n    target_url: targetUrl,\n    has_url: Boolean(targetUrl)\n  }\n}];"
+                                     },
+                      "id":  "code-extract-url",
+                      "name":  "Extract URL from Forwarded Post",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       700,
+                                       420
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "method":  "GET",
+                                         "url":  "={{ $json.target_url }}",
+                                         "options":  {
+                                                         "redirect":  {
+                                                                          "redirect":  {
+                                                                                           "followRedirects":  true,
+                                                                                           "maxRedirects":  5
+                                                                                       }
+                                                                      },
+                                                         "timeout":  12000,
+                                                         "response":  {
+                                                                          "response":  {
+                                                                                           "responseFormat":  "text"
+                                                                                       }
+                                                                      }
+                                                     }
+                                     },
+                      "id":  "http-fetch-manual",
+                      "name":  "Fetch Target Website",
+                      "type":  "n8n-nodes-base.httpRequest",
+                      "typeVersion":  4.2,
+                      "position":  [
+                                       940,
+                                       420
+                                   ],
+                      "continueOnFail":  true
+                  },
+                  {
+                      "parameters":  {
+                                         "jsCode":  "const prev = $(\u0027Extract URL from Forwarded Post\u0027).item.json;\nconst html = typeof $json.data === \u0027string\u0027 ? $json.data : (typeof $json.body === \u0027string\u0027 ? $json.body : \u0027\u0027);\nconst fetchError = $json.error ? String($json.error.message || $json.error) : \u0027\u0027;\nconst lower = html.toLowerCase();\nconst titleMatch = html.match(/\u003ctitle[^\u003e]*\u003e([\\s\\S]*?)\u003c\\/title\u003e/i);\n\nconst detect = (pairs) =\u003e pairs.filter(([, re]) =\u003e re.test(lower)).map(([n]) =\u003e n);\n\nconst evidence = {\n  site_fetched: html.length \u003e 200 \u0026\u0026 !fetchError,\n  fetch_error: fetchError || null,\n  page_title: titleMatch ? titleMatch[1].replace(/\\s+/g, \u0027 \u0027).trim().slice(0, 140) : null,\n  has_form: /\u003cform\\b/i.test(html),\n  has_pricing_link: /pricing|plans/i.test(lower),\n  booking_tools: detect([[\u0027Calendly\u0027, /calendly\\.com/], [\u0027Cal.com\u0027, /cal\\.com/], [\u0027HubSpot Meetings\u0027, /meetings\\.hubspot\\.com/]]),\n  chat_widgets: detect([[\u0027Intercom\u0027, /intercom\\.io/], [\u0027Crisp\u0027, /crisp\\.chat/], [\u0027Drift\u0027, /drift\\.com/], [\u0027HubSpot\u0027, /hs-scripts\\.com/]]),\n  analytics_pixels: detect([[\u0027GA4/GTM\u0027, /googletagmanager\\.com/], [\u0027PostHog\u0027, /posthog\\.com/], [\u0027Segment\u0027, /cdn\\.segment\\.com/], [\u0027Meta\u0027, /fbq\\(/], [\u0027LinkedIn\u0027, /snap\\.licdn\\.com/]])\n};\n\nreturn [{ json: { ...prev, verified_evidence: evidence } }];"
+                                     },
+                      "id":  "code-manual-evidence",
+                      "name":  "Extract Verified Funnel Signals",
+                      "type":  "n8n-nodes-base.code",
+                      "typeVersion":  2,
+                      "position":  [
+                                       1180,
+                                       420
+                                   ]
+                  },
+                  {
+                      "parameters":  {
+                                         "method":  "POST",
+                                         "url":  "={{ ($env.LLM_BASE_URL || \u0027https://api.openai.com/v1\u0027) + \u0027/chat/completions\u0027 }}",
+                                         "sendHeaders":  true,
+                                         "headerParameters":  {
+                                                                  "parameters":  [
+                                                                                     {
+                                                                                         "name":  "Authorization",
+                                                                                         "value":  "={{ \u0027Bearer \u0027 + $env.LLM_API_KEY }}"
+                                                                                     },
+                                                                                     {
+                                                                                         "name":  "Content-Type",
+                                                                                         "value":  "application/json"
+                                                                                     }
+                                                                                 ]
+                                                              },
+                                         "sendBody":  true,
+                                         "specifyBody":  "json",
+                                         "jsonBody":  "={{ JSON.stringify({\n  model: $env.LLM_MODEL || \u0027gpt-4o-mini\u0027,\n  temperature: 0.2,\n  response_format: { type: \u0027json_object\u0027 },\n  messages: [\n    {\n      role: \u0027system\u0027,\n      content: \"You are a GTM Engineer copilot. CANDIDATE PROFILE: \" + ($env.CANDIDATE_PROFILE || \"Full-cycle GTM Engineer \u0026 AI Automation Architect: self-hosted n8n, Python/FastAPI, PostgreSQL, LLM APIs\") + \". EVIDENCE-ONLY: only mention funnel facts confirmed in verified_evidence (never invent missing pixels/forms if site_fetched is false). Return JSON: { icp_score, verified_facts_list, pitch_dm, pitch_email }.\"\n    },\n    {\n      role: \u0027user\u0027,\n      content: JSON.stringify({\n        forwarded_post: $json.raw_text,\n        target_url: $json.target_url,\n        verified_evidence: $json.verified_evidence\n      })\n    }\n  ]\n}) }}",
+                                         "options":  {
+                                                         "timeout":  30000
+                                                     }
+                                     },
+                      "id":  "http-llm-manual",
+                      "name":  "LLM Mini-Audit",
+                      "type":  "n8n-nodes-base.httpRequest",
+                      "typeVersion":  4.2,
+                      "position":  [
+                                       1420,
+                                       420
+                                   ],
+                      "continueOnFail":  true
+                  },
+                  {
+                      "parameters":  {
+                                         "chatId":  "={{ $(\u0027Extract URL from Forwarded Post\u0027).item.json.chat_id }}",
+                                         "text":  "={{ (() =\u003e { let p = {}; try { p = JSON.parse($json.choices?.[0]?.message?.content || \u0027{}\u0027); } catch(e) {} const facts = Array.isArray(p.verified_facts_list) ? p.verified_facts_list.join(\u0027; \u0027) : \u0027n/a\u0027; return `🎯 *Manual Audit Ready* (Score: ${p.icp_score ?? \u0027?\u0027}/100)\\n🔍 *Verified:* ${facts}\\n\\n✉️ *DM:*\\n\\`\\`\\`\\n${p.pitch_dm || \u0027Failed to parse LLM output\u0027}\\n\\`\\`\\``; })() }}",
+                                         "additionalFields":  {
+                                                                  "parse_mode":  "Markdown",
+                                                                  "disable_web_page_preview":  true
+                                                              }
+                                     },
+                      "id":  "tg-reply-manual",
+                      "name":  "Reply Pitch in Telegram",
+                      "type":  "n8n-nodes-base.telegram",
+                      "typeVersion":  1.2,
+                      "position":  [
+                                       1660,
+                                       420
+                                   ]
+                  }
+              ],
+    "connections":  {
+                        "Telegram Trigger":  {
+                                                 "main":  [
+                                                              [
+                                                                  {
+                                                                      "node":  "Is Callback Query?",
+                                                                      "type":  "main",
+                                                                      "index":  0
+                                                                  }
+                                                              ]
+                                                          ]
+                                             },
+                        "Is Callback Query?":  {
+                                                   "main":  [
+                                                                [
+                                                                    {
+                                                                        "node":  "Parse Callback Action",
+                                                                        "type":  "main",
+                                                                        "index":  0
+                                                                    }
+                                                                ],
+                                                                [
+                                                                    {
+                                                                        "node":  "Extract URL from Forwarded Post",
+                                                                        "type":  "main",
+                                                                        "index":  0
+                                                                    }
+                                                                ]
+                                                            ]
+                                               },
+                        "Parse Callback Action":  {
+                                                      "main":  [
+                                                                   [
+                                                                       {
+                                                                           "node":  "Answer Callback Query",
+                                                                           "type":  "main",
+                                                                           "index":  0
+                                                                       }
+                                                                   ]
+                                                               ]
+                                                  },
+                        "Extract URL from Forwarded Post":  {
+                                                                "main":  [
+                                                                             [
+                                                                                 {
+                                                                                     "node":  "Fetch Target Website",
+                                                                                     "type":  "main",
+                                                                                     "index":  0
+                                                                                 }
+                                                                             ]
+                                                                         ]
+                                                            },
+                        "Fetch Target Website":  {
+                                                     "main":  [
+                                                                  [
+                                                                      {
+                                                                          "node":  "Extract Verified Funnel Signals",
+                                                                          "type":  "main",
+                                                                          "index":  0
+                                                                      }
+                                                                  ]
+                                                              ]
+                                                 },
+                        "Extract Verified Funnel Signals":  {
+                                                                "main":  [
+                                                                             [
+                                                                                 {
+                                                                                     "node":  "LLM Mini-Audit",
+                                                                                     "type":  "main",
+                                                                                     "index":  0
+                                                                                 }
+                                                                             ]
+                                                                         ]
+                                                            },
+                        "LLM Mini-Audit":  {
+                                               "main":  [
+                                                            [
+                                                                {
+                                                                    "node":  "Reply Pitch in Telegram",
+                                                                    "type":  "main",
+                                                                    "index":  0
+                                                                }
+                                                            ]
+                                                        ]
+                                           }
+                    },
+    "settings":  {
+                     "executionOrder":  "v1"
+                 }
+}
